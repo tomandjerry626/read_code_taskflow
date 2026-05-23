@@ -1,0 +1,91 @@
+<?xml version="1.0" ?>
+<dds>
+	<idl>HelloWorld.idl</idl>
+	<network>
+		<master>
+			<address>127.0.0.1</address>
+			<netmask>255.255.255.0</netmask>
+		</master>
+	</network>
+	<discovery>
+		<announce>
+			<times>50</times>
+			<period>3 0</period>
+		</announce>
+		<heartbeat>
+			<per_samples>5</per_samples>
+			<period>5 0</period>
+		</heartbeat>
+		<liveliness>
+			<lease_duration>20 0</lease_duration>
+			<period>5 0</period>
+		</liveliness>
+	</discovery>
+	<qos>
+		<reader>
+			<key>peer_reader</key>
+			<durability>
+				<kind>DDS_VOLATILE_DURABILITY_QOS</kind>
+			</durability>
+			<reliability>
+				<kind>DDS_RELIABLE_RELIABILITY_QOS</kind>
+			</reliability>
+			<ownership>
+				<kind>DDS_SHARED_OWNERSHIP_QOS</kind>
+			</ownership>
+			<history>
+				<kind>DDS_KEEP_LAST_HISTORY_QOS</kind>
+				<depth>50</depth>
+				<max_samples>50</max_samples>
+				<max_instances>1</max_instances>
+				<max_samples_per_instance>50</max_samples_per_instance>
+			</history>
+		</reader>
+		<writer>
+			<key>writer0_qos</key>
+			<durability>
+				<kind>DDS_VOLATILE_DURABILITY_QOS</kind>
+			</durability>
+			<reliability>
+				<kind>DDS_RELIABLE_RELIABILITY_QOS</kind>
+			</reliability>
+			<ownership>
+				<kind>DDS_SHARED_OWNERSHIP_QOS</kind>
+			</ownership>
+			<ownership_strength>
+				<value>0</value>
+			</ownership_strength>
+			<deadline>
+				<period>10 0</period>
+			</deadline>
+			<liveliness>
+				<kind>DDS_AUTOMATIC_LIVELINESS_QOS</kind>
+				<lease_duration>20 0</lease_duration>
+			</liveliness>
+			<history>
+				<kind>DDS_KEEP_LAST_HISTORY_QOS</kind>
+				<depth>50</depth>
+				<max_samples>50</max_samples>
+				<max_instances>1</max_instances>
+				<max_samples_per_instance>50</max_samples_per_instance>
+			</history>
+		</writer>
+	</qos>
+	<participant>
+		<name>app2</name>
+		<domain_id>0</domain_id>
+		<max_remote_participants>8</max_remote_participants>
+		<writer>
+			<key>w0</key>
+			<topic>domain_0_topic_0Topic</topic>
+			<type>HelloWorld</type>
+			<qos>writer0_qos</qos>
+			<object_id>50</object_id>
+			<max_remote_peers>1</max_remote_peers>
+			<static_peers>
+				<object_id>100</object_id>
+				<qos>peer_reader</qos>
+			</static_peers>
+		</writer>
+	</participant>
+</dds>

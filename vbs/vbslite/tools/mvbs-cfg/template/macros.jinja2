@@ -1,0 +1,437 @@
+
+{%- if options['memlayout'] %}
+
+{% macro mem_map_section_start(section, participant) -%}
+{%- if 'mem_map' in participant %}
+#define MVBS_SEC_{{ section }}_START
+#include <{{ participant['mem_map'] }}>
+{%- endif %}
+{%- endmacro %}
+
+{% macro mem_map_section_stop(section, participant) -%}
+{%- if 'mem_map' in participant %}
+#define MVBS_SEC_{{ section }}_STOP
+#include <{{ participant['mem_map'] }}>
+{%- endif %}
+{%- endmacro %}
+
+{%- else %}
+
+{% macro mem_map_section_start(section, participant) -%}
+{%- endmacro %}
+
+{% macro mem_map_section_stop(section, participant) -%}
+{%- endmacro %}
+
+{%- endif %}
+
+{#
+macro name: gen_static_array
+
+param list:
+      1. kind: reader or writer
+      2. peer_lst: reader or writer dictionary list from XML.
+      3. qos_lst:  QoS dictionary list from XML.
+
+Description: Generate the static_remote_reader and static_remote_writer for
+             static endpoint discovery.
+#}
+{%- macro gen_static_array(kind, peer_lst, qos_lst) %}
+static const struct endpoint_info static_remote_{{kind}}s[] = {
+{%- for peer in peer_lst %}
+{%- if 'static_peers' in peer -%}
+{%- for static_peer in peer['static_peers'] %}
+{%- set qos = qos_lst[static_peer['qos']] %}
+	{
+		.topic_name			= "{{peer['topic']}}",
+		.type_name			= "{{peer['type']}}",
+		.qos = {
+			.reliability_kind	= {{qos['reliability']['kind']}},
+			.durability_kind	= {{qos['durability']['kind']}},
+			.ownership_kind		= {{qos['ownership']['kind']}},
+			.liveliness_kind	= {{qos['liveliness']['kind']}},
+		},
+		{%- if kind == 'writer' %}
+		.ownership_strength		= {{qos['ownership_strength']['value']}},
+		{%- endif %}
+		.liveliness.lease_duration	= { {{qos['liveliness']['lease_duration'][0]}}, {{qos['liveliness']['lease_duration'][1]}} },
+		.liveliness.rtps_lease_duration	= { {{qos['liveliness']['rtps_lease_duration'][0]}}, {{qos['liveliness']['rtps_lease_duration'][1]}} },
+		.deadline.duration		= { {{qos['deadline']['period'][0]}}, {{qos['deadline']['period'][1]}} },
+		.deadline.rtps_duration		= { {{qos['deadline']['rtps_period'][0]}}, {{qos['deadline']['rtps_period'][1]}} },
+		.user_defined_id		= {{ static_peer['object_id'] }},
+	},
+{%- endfor %}
+{%- endif %}
+{%- endfor %}
+};
+{{"\n"}}
+{%- endmacro %}
+
+{#
+macro name: gen_mvbs_readers
+
+param list:
+      1. peer_lst: reader or writer dictionary list from XML.
+      2. qos_lst:  QoS dictionary list from XML.
+      3. dfl_check_crc: Global enable or disable option for checking IDL crc.
+      4. listener_func_list: A reader or writer listener callback dictionary list.
+                             Only used to declare these external functions.
+
+Description: Generate the mvbs_readers and its resources
+#}
+{%- macro gen_mvbs_readers(peer_lst, qos_lst, dfl_check_crc, listener_func_list, participant) %}
+
+{# step1: Declare external listener callback #}
+{%- if listener_func_list['on_data'] -%}
+{%- for fun in listener_func_list['on_data'] %}
+extern void {{fun}}(Rte_Dds_Reader r, Rte_Dds_Instance inst);
+{%- endfor %}
+{%- endif %}
+
+{%- if listener_func_list['on_matched'] -%}
+{%- for fun in listener_func_list['on_matched'] %}
+extern void {{fun}}(Rte_Dds_Reader r,
+			    const Rte_Dds_Reader_MatchStatus *status);
+{%- endfor %}
+{%- endif %}
+
+{%- if listener_func_list['on_irq'] -%}
+{%- for fun in listener_func_list['on_irq'] %}
+extern void {{fun}}(Rte_Dds_Reader r, void *data);
+{%- endfor %}
+{%- endif %}
+
+{%- if listener_func_list['on_e2e_exception'] -%}
+{%- for fun in listener_func_list['on_e2e_exception'] %}
+extern void {{fun}}(Rte_Dds_Reader r, uint16_t counter,
+				   uint32_t e2e_status);
+{%- endfor %}
+{%- endif %}
+
+{%- if listener_func_list['on_deadline_missed'] -%}
+{%- for fun in listener_func_list['on_deadline_missed'] %}
+extern void {{fun}}(Rte_Dds_Reader r,
+				   struct reader_deadline_missed_status *status);
+{%- endfor %}
+{%- endif %}
+
+{# step2: Generate mvbs_reader_cache_change list #}
+{{ mem_map_section_start('READER_CACHE_CHANGE', participant) }}
+
+{%- for peer in peer_lst %}
+{%- set qos = qos_lst[peer['qos']] %}
+
+static struct mvbs_reader_cache_change_eid_{{loop.index-1}} {
+	struct mp_blk_hdr		hdr;
+	struct reader_cache_change	cc;
+	struct {{peer['type'].replace("::", "_")}}_cache_item	data;
+} mvbs_reader_history_eid_{{loop.index-1}}[{{qos['history']['depth']}}];
+{%- endfor %}
+
+{{ mem_map_section_stop('READER_CACHE_CHANGE', participant) }}
+
+{# step3: Generate writer_proxy list #}
+{{ mem_map_section_start('WRITER_PROXY', participant) }}
+
+{%- for peer in peer_lst %}
+{%- set qos = qos_lst[peer['qos']] %}
+
+static struct writer_proxy_pool_eid_{{loop.index-1}} {
+	struct writer_proxy	proxy;
+	{%- if ((qos['history']['depth']*2 + 31)//32) < 8 %}
+	ulong_t			bitmap[{{((qos['history']['depth']*2 + 31)//32)}}]; /* depth = {{qos['history']['depth']}} */
+	{%- else %}
+	ulong_t			bitmap[8]; /* depth = 256 */
+	{%- endif %}
+} mvbs_writer_proxy_eid_{{loop.index-1}}[{{peer['max_remote_peers']}}];
+{%- endfor %}
+
+{{ mem_map_section_stop('WRITER_PROXY', participant) }}
+
+{# step4: Generate reader runtime data #}
+{{ mem_map_section_start('READERS', participant) }}
+
+{%- for peer in peer_lst %}
+{%- set qos = qos_lst[peer['qos']] %}
+static struct reader_rt_data	reader_rt_data_eid_{{loop.index-1}} = {
+	.priv_data		= NULL,
+	.history		= {
+		.cache_change	   = {
+			.mem_addr  = (void *)mvbs_reader_history_eid_{{loop.index-1}},
+			.mem_size  = sizeof(mvbs_reader_history_eid_{{loop.index-1}}),
+			.blk_total = {{qos['history']['depth']}},
+			.blk_free  = {{qos['history']['depth']}},
+			.blk_size  = sizeof(mvbs_reader_history_eid_{{loop.index-1}}[0]) - MP_BLK_HDR_SIZE,
+		},
+	},
+	.owner			= NULL,
+	.proxy_free_list	= NULL,
+	.proxy_active_cnt	= 0,
+	.lifespan_td		= TIMER_DESC_INVALID,
+	.deadline_td		= TIMER_DESC_INVALID,
+	.liveliness_td		= TIMER_DESC_INVALID,
+};
+{%- endfor %}
+
+{{ mem_map_section_stop('READERS', participant) }}
+
+{# step5: Generate mvbs_readers #}
+static const struct reader mvbs_readers[] = {
+	{%- for peer in peer_lst %}
+	{%- set qos = qos_lst[peer['qos']] %}
+	{
+		.key			= "{{peer['key']}}",
+		.topic_name		= "{{peer['topic']}}",
+		.type			= &{{peer['type'].replace("::", "_")+"_typeplugin"}},
+		.ptcp			= &mvbs_ptcp,
+		.listener		= {
+			.on_data		= {{peer['listener']['on_data']}},
+			.on_matched		= {{peer['listener']['on_matched']}},
+			.on_irq			= {{peer['listener']['on_irq']}},
+			.on_e2e_exception	= {{peer['listener']['on_e2e_exception']}},
+			.on_deadline_missed	= {{peer['listener']['on_deadline_missed']}},
+		},
+
+		.qos			= {
+			.reliability_kind	= {{qos['reliability']['kind']}},
+			.durability_kind	= {{qos['durability']['kind']}},
+			.ownership_kind		= {{qos['ownership']['kind']}},
+			.liveliness_kind	= {{qos['liveliness']['kind']}},
+			.history_kind		= {{qos['history']['kind']}},
+
+			.history.depth		= {{qos['history']['depth']}},
+			.ownership_strength	= {
+				.value 		= {{qos['ownership_strength']['value']}},
+			},
+			.liveliness = {
+				.lease_duration		= { {{qos['liveliness']['lease_duration'][0]}}, {{qos['liveliness']['lease_duration'][1]}} },
+				.rtps_lease_duration	= { {{qos['liveliness']['rtps_lease_duration'][0]}}, {{qos['liveliness']['rtps_lease_duration'][1]}} },
+				.announcement_period	= { {{qos['liveliness']['period'][0]}}, {{qos['liveliness']['period'][1]}} },
+			},
+			.resource_limit = {
+				.max_samples			= {{qos['history']['max_samples']}},
+				.max_instances			= {{qos['history']['max_instances']}},
+				.max_samples_per_instance	= {{qos['history']['max_samples_per_instance']}},
+			},
+			.lifespan.duration = {
+				{{qos['lifespan']['period'][0]}},
+				{{qos['lifespan']['period'][1]}}
+			},
+			.e2e = {
+				.e2e_protection			= {{qos['e2e_policy']['enable']}},
+				.e2e_p04_min_data_length	= {{qos['e2e_policy']['e2e_p04_min_data_length']}},
+				.e2e_p04_max_data_length	= {{qos['e2e_policy']['e2e_p04_max_data_length']}},
+				.e2e_p04_max_delta_counter	= {{qos['e2e_policy']['e2e_p04_max_delta_counter']}},
+				.e2e_deadline_counter		= {{qos['e2e_policy']['e2e_deadline_counter']}},
+                		.e2e_liveliness_lease_duration	= { {{qos['e2e_policy']['e2e_liveliness_lease_duration'][0]}}, {{qos['e2e_policy']['e2e_liveliness_lease_duration'][1]}} },
+                		.e2e_liveliness_kind		= {{qos['e2e_policy']['e2e_liveliness_kind']}},
+			},
+			.deadline.duration	= { {{qos['deadline']['period'][0]}}, {{qos['deadline']['period'][1]}} },
+			.deadline.rtps_duration	= { {{qos['deadline']['rtps_period'][0]}}, {{qos['deadline']['rtps_period'][1]}} },
+		},
+
+		.entity_id		= {{loop.index}},
+		.user_defined_id	= {{peer['object_id']}},
+		.period_ms		= {{peer['period']}},
+		.cc_payload_size	= sizeof(mvbs_reader_history_eid_{{loop.index-1}}[0]) - MP_BLK_HDR_SIZE - sizeof(struct reader_cache_change),
+
+		.proxy_pool		= (uint8_t *)mvbs_writer_proxy_eid_{{loop.index-1}},
+		.max_matched_writers	= {{peer['max_remote_peers']}},
+		.proxy_blk_size		= sizeof(mvbs_writer_proxy_eid_{{loop.index-1}}[0]),
+
+		.locator_selector	= 0,
+		.backup_enabled		= {{peer['net_redundancy']}},
+		.crc16_enabled		= {{ 'false' if dfl_check_crc == "false" else 'true'}},
+		.recorder_cfg		= 0,
+		.agent_flag		= {{peer['agent_flag']}},
+
+		.data			= &reader_rt_data_eid_{{loop.index-1}},
+	},
+	{%- endfor %}
+};
+{{"\n"}}
+{%- endmacro %}
+
+{#
+macro name: gen_mvbs_writers
+
+param list:
+      1. peer_lst: reader or writer dictionary list from XML.
+      2. qos_lst:  QoS dictionary list from XML.
+      3. dfl_check_crc: Global enable or disable option for checking IDL crc.
+      4. listener_func_list: A reader or writer listener callback dictionary list.
+                             Only used to declare these external functions.
+
+Description: Generate the mvbs_writers and its resources
+#}
+{%- macro gen_mvbs_writers(peer_lst, qos_lst, dfl_check_crc, listener_func_list, participant) %}
+
+{# step1: Declare external listener callback #}
+
+{%- if listener_func_list['on_matched'] -%}
+{%- for fun in listener_func_list['on_matched'] %}
+extern void {{fun}}(Rte_Dds_Writer w,
+			    const Rte_Dds_Writer_MatchStatus *status);
+{%- endfor %}
+{%- endif %}
+
+{%- if listener_func_list['on_deadline_missed'] -%}
+{%- for fun in listener_func_list['on_deadline_missed'] %}
+extern void {{fun}}(Rte_Dds_Writer w,
+			           struct writer_deadline_missed_status *status);
+{%- endfor %}
+{%- endif %}
+
+{# step2: Generate mvbs_writer_cache_change list #}
+{{ mem_map_section_start('WRITER_CACHE_CHANGE', participant) }}
+
+{%- for peer in peer_lst %}
+{%- set qos = qos_lst[peer['qos']] %}
+
+static struct mvbs_writer_cache_change_eid_{{loop.index-1}} {
+	struct mp_blk_hdr		hdr;
+	struct writer_cache_change	cc;
+	struct {{peer['type'].replace("::", "_")}}_cache_item	data;
+} mvbs_writer_history_eid_{{loop.index-1}}[{{qos['history']['depth']}}];
+{%- endfor %}
+
+{{ mem_map_section_stop('WRITER_CACHE_CHANGE', participant) }}
+
+{# step3: Generate reader_proxy list #}
+{{ mem_map_section_start('READER_PROXY', participant) }}
+
+{%- for peer in peer_lst %}
+{%- set qos = qos_lst[peer['qos']] %}
+
+static struct reader_proxy_pool_eid_{{loop.index-1}} {
+	struct reader_proxy	proxy[{{peer['max_remote_peers']}}];
+} mvbs_reader_proxy_eid_{{loop.index-1}};
+{%- endfor %}
+
+{{ mem_map_section_stop('READER_PROXY', participant) }}
+
+{# step4: Generate writer extra tx buffer #}
+{%- for peer in peer_lst %}
+	{%- if peer['extra_tx_buffer'] != 0 %}
+{{ mem_map_section_start('EXTRA_SEND_BUFFER', participant) }}
+static uint8_t writer_extra_buf_eid{{loop.index}}[{{peer['extra_tx_buffer']}}];
+{{ mem_map_section_stop('EXTRA_SEND_BUFFER', participant) }}
+	{%- endif %}
+{%- endfor %}
+
+{# step5: Generate writer runtime data #}
+
+{{ mem_map_section_start('WRITERS', participant) }}
+
+{%- for peer in peer_lst %}
+{%- set qos = qos_lst[peer['qos']] %}
+
+static struct writer_rt_data writer_rt_data_eid_{{loop.index-1}} = {
+	.priv_data		= NULL,
+	.history		= {
+		.cache_change	   = {
+			.mem_addr  = (void *)mvbs_writer_history_eid_{{loop.index-1}},
+			.mem_size  = sizeof(mvbs_writer_history_eid_{{loop.index-1}}),
+			.blk_total = {{qos['history']['depth']}},
+			.blk_free  = {{qos['history']['depth']}},
+			.blk_size  = sizeof(mvbs_writer_history_eid_{{loop.index-1}}[0]) - MP_BLK_HDR_SIZE,
+		},
+	},
+	.last_used_sn		= {0, 0},
+
+	.lifespan_td		= TIMER_DESC_INVALID,
+	.deadline_td		= TIMER_DESC_INVALID,
+	.liveliness_td		= TIMER_DESC_INVALID,
+	.heartbeat_td		= TIMER_DESC_INVALID,
+
+	.hb_count		= 0,
+	.samples		= 0,
+};
+{%- endfor %}
+
+{{ mem_map_section_stop('WRITERS', participant) }}
+
+{# step5: Generate mvbs_writers #}
+static const struct writer mvbs_writers[] = {
+	{%- for peer in peer_lst %}
+	{%- set qos = qos_lst[peer['qos']] %}
+	{%- set max_match = 'max_matched_writers' if kind == 'reader' else 'max_matched_readers' %}
+	{
+		.key			= "{{peer['key']}}",
+		.topic_name		= "{{peer['topic']}}",
+		.type			= &{{peer['type'].replace("::", "_")+"_typeplugin"}},
+		.ptcp			= &mvbs_ptcp,
+		.listener		= {
+			.on_matched		= {{peer['listener']['on_matched']}},
+			.on_deadline_missed	= {{peer['listener']['on_deadline_missed']}},
+		},
+
+		.qos			= {
+			.reliability_kind	= {{qos['reliability']['kind']}},
+			.durability_kind	= {{qos['durability']['kind']}},
+			.ownership_kind		= {{qos['ownership']['kind']}},
+			.liveliness_kind	= {{qos['liveliness']['kind']}},
+			.history_kind		= {{qos['history']['kind']}},
+
+			.history.depth		= {{qos['history']['depth']}},
+			.ownership_strength 	= {
+				.value		= {{qos['ownership_strength']['value']}},
+			},
+			.liveliness		= {
+				.lease_duration		= { {{qos['liveliness']['lease_duration'][0]}}, {{qos['liveliness']['lease_duration'][1]}} },
+				.rtps_lease_duration	= { {{qos['liveliness']['rtps_lease_duration'][0]}}, {{qos['liveliness']['rtps_lease_duration'][1]}} },
+				.announcement_period	= { {{qos['liveliness']['period'][0]}}, {{qos['liveliness']['period'][1]}} },
+			},
+			.resource_limit		= {
+				.max_samples			= {{qos['history']['max_samples']}},
+				.max_instances			= {{qos['history']['max_instances']}},
+				.max_samples_per_instance	= {{qos['history']['max_samples_per_instance']}},
+			},
+			.lifespan.duration	= {
+				{{qos['lifespan']['period'][0]}},
+				{{qos['lifespan']['period'][1]}}
+			},
+			.e2e = {
+				.e2e_protection			= {{qos['e2e_policy']['enable']}},
+				.e2e_p04_min_data_length	= {{qos['e2e_policy']['e2e_p04_min_data_length']}},
+				.e2e_p04_max_data_length	= {{qos['e2e_policy']['e2e_p04_max_data_length']}},
+				.e2e_p04_max_delta_counter	= {{qos['e2e_policy']['e2e_p04_max_delta_counter']}},
+				.e2e_deadline_counter		= {{qos['e2e_policy']['e2e_deadline_counter']}},
+                		.e2e_liveliness_lease_duration	= { {{qos['e2e_policy']['e2e_liveliness_lease_duration'][0]}}, {{qos['e2e_policy']['e2e_liveliness_lease_duration'][1]}} },
+                		.e2e_liveliness_kind		= {{qos['e2e_policy']['e2e_liveliness_kind']}},
+			},
+			.deadline.duration	= { {{qos['deadline']['period'][0]}}, {{qos['deadline']['period'][1]}} },
+			.deadline.rtps_duration	= { {{qos['deadline']['rtps_period'][0]}}, {{qos['deadline']['rtps_period'][1]}} },
+		},
+		.entity_id		= {{loop.index}},
+		.user_defined_id	= {{ peer['object_id'] }},
+		.period_ms		= {{peer['period']}},
+
+		.proxy_pool		= mvbs_reader_proxy_eid_{{loop.index-1}}.proxy,
+		.max_matched_readers	= {{peer['max_remote_peers']}},
+
+		.locator_selector	= 0,
+		.backup_enabled		= {{peer['net_redundancy']}},
+		.crc16_enabled		= {{ 'false' if dfl_check_crc == "false" else 'true' }},
+		.agent_flag		= {{peer['agent_flag']}},
+		.enforce_unicast	= 1,
+
+		.hb_policy = {
+			.heartbeats_per_max_samples	= {{peer['heartbeat']['per_samples']}},
+			.period_sec			= {{peer['heartbeat']['period'][0]}},
+			.period_msec			= {{peer['heartbeat']['period'][1]}},
+		},
+
+		{%- if peer['extra_tx_buffer'] != 0 %}
+		.extra_buf		= writer_extra_buf_eid{{loop.index}},
+		{%- else %}
+		.extra_buf		= NULL,
+		{%- endif %}
+		.extra_buf_len		= {{peer['extra_tx_buffer']}},
+
+		.data			= &writer_rt_data_eid_{{loop.index-1}},
+	},
+	{%- endfor %}
+};
+{{"\n"}}
+{%- endmacro %}
